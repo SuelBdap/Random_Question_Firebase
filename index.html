@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Random Question với Firebase</title>
+<style>
+:root{
+  --bg: #f0f8ff;
+  --card-bg: #fff;
+  --button-bg: #4ade80;
+  --button-hover: #22c55e;
+  --button-del: #f87171;
+  --text-color: #0f172a;
+  --muted: #475569;
+}
+body{
+  display:flex;flex-direction:column;align-items:center;gap:18px;
+  padding:20px;background: var(--bg);color: var(--text-color);
+  font-family: Inter, system-ui, Segoe UI, Roboto, Helvetica, Arial;
+}
+h1{margin:0;font-size:22px;color:#3b82f6;}
+.grid{display:flex;flex-wrap:wrap;gap:8px;width:100%;max-width:720px;}
+button.num, button#changeTitleBtn{min-width:48px;padding:8px;border-radius:8px;border:none;background: var(--button-bg);color:#fff;cursor:pointer;font-weight:600;transition: background 0.2s;}
+button.num:hover, button#changeTitleBtn:hover{background: var(--button-hover);}
+#questionCard{width:100%;max-width:720px;padding:16px;border-radius:12px;background: var(--card-bg);box-shadow:0 6px 18px rgba(15,23,42,0.06);min-height:80px;color: var(--text-color);}
+.controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}
+input[type=text], input[type=number]{padding:8px;border-radius:8px;border:1px solid #e5e7eb;flex:1;}
+.small{font-size:13px;color: var(--muted);}
+.footer{max-width:720px;width:100%;text-align:left;color:#334155;}
+ul{list-style:none;padding:0;margin:0;max-width:720px;width:100%;display:none;}
+li{background: var(--card-bg);margin:6px 0;padding:8px 12px;border-radius:8px;display:flex;justify-content:space-between;align-items:center;box-shadow:0 2px 6px rgba(15,23,42,0.05);}
+li button{border:none;background: var(--button-del);color:#fff;border-radius:6px;padding:6px 10px;cursor:pointer;transition: background 0.2s;}
+li button:hover{background:#ef4444;}
+#toggleList{background:#3b82f6;color:#fff;border:none;padding:8px 12px;border-radius:8px;cursor:pointer;transition: background 0.2s;margin-bottom:8px;}
+#toggleList:hover{background:#2563eb;}
+.muted{color: var(--muted);font-size:13px;}
+.row{display:flex;gap:8px;align-items:center;}
+@media(max-width:520px){.row{flex-direction:column;align-items:stretch}.grid{gap:6px}button.num, button#changeTitleBtn{min-width:40px;padding:8px;}}
+</style>
+</head>
+<body>
+
+<h1 id="mainTitle">Random Question</h1>
+<div class="small">Nhấn nút 1 lần để hiện câu hỏi, nhấn lại để ẩn.</div>
+
+<div class="grid" id="buttons" aria-live="polite"></div>
+<div id="questionCard">Chưa có câu hỏi.</div>
+
+<div class="controls" style="max-width:720px;width:100%;margin-top:6px;">
+  <div class="row" style="flex:1">
+    <input id="numInput" type="number" placeholder="Số thứ tự (1,2,3...)" min="1" style="width:110px">
+    <input id="newQ" type="text" placeholder="Nội dung câu hỏi...">
+    <button id="addQ">Thêm câu hỏi</button>
+  </div>
+  <div class="row">
+    <button id="clearQ">Xóa tất cả</button>
+  </div>
+</div>
+
+<div class="row" style="gap:8px;">
+  <button id="toggleList">Hiện danh sách câu hỏi</button>
+  <button id="changeTitleBtn">Đổi tiêu đề</button>
+</div>
+
+<ul id="list"></ul>
+<div class="footer">Tổng số câu hỏi: <span id="count">0</span> <span class="muted"></span></div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+import { getDatabase, ref, set, onValue } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+
+// 🔹 Thay bằng thông tin dự án Firebase của bạn
+
+// For Firebase JS SDK v7.20.0 and later, measurementId is optional
+const firebaseConfig = {
+  apiKey: "AIzaSyD99IDZZ4_H6Kx2VszQwsmkQhLwVjEBAhI",
+  authDomain: "random-question-37c16.firebaseapp.com",
+  databaseURL: "https://random-question-37c16-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "random-question-37c16",
+  storageBucket: "random-question-37c16.firebasestorage.app",
+  messagingSenderId: "609626148558",
+  appId: "1:609626148558:web:164d526ab33e10aded8a9f",
+  measurementId: "G-5RN3T52TXM"
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
+
+let questionsMap = {};
+let shownId = null;
+const buttonsEl = document.getElementById('buttons');
+const listEl = document.getElementById('list');
+const card = document.getElementById('questionCard');
+const toggleBtn = document.getElementById('toggleList');
+const mainTitle = document.getElementById('mainTitle');
+
+function escapeHtml(s){return String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));}
+function sortedKeys(){return Object.keys(questionsMap).map(Number).sort((a,b)=>a-b);}
+
+function renderButtons(){
+  buttonsEl.innerHTML='';
+  const keys=sortedKeys();
+  if(keys.length===0){buttonsEl.innerHTML='<div class="muted">(chưa có nút nào)</div>'}
+  keys.forEach(k=>{
+    const b=document.createElement('button');
+    b.className='num'; b.textContent=k; b.setAttribute('data-id',k);
+    b.addEventListener('click',()=>toggleQuestion(k));
+    buttonsEl.appendChild(b);
+  });
+  document.getElementById('count').textContent=keys.length;
+}
+
+function renderList(){
+  listEl.innerHTML='';
+  const keys=sortedKeys();
+  keys.forEach(k=>{
+    const li=document.createElement('li');
+    const span=document.createElement('span');
+    span.innerHTML=`<strong>${k}.</strong> ${escapeHtml(questionsMap[k])}`;
+    const del=document.createElement('button'); del.textContent='Xóa';
+    del.addEventListener('click',()=>deleteById(k));
+    li.appendChild(span); li.appendChild(del); listEl.appendChild(li);
+  });
+}
+
+function toggleQuestion(id){
+  const key=String(id);
+  if(shownId===key){ card.textContent=''; shownId=null; }
+  else{ card.innerHTML=`<strong>Câu ${escapeHtml(key)}:</strong><div style='margin-top:8px'>${escapeHtml(questionsMap[key])}</div>`; shownId=key; }
+}
+
+function addQuestionAt(){
+  const numEl=document.getElementById('numInput');
+  const qEl=document.getElementById('newQ');
+  const rawNum=numEl.value.trim();
+  const txt=qEl.value.trim();
+  if(!rawNum) return alert('Nhập số thứ tự');
+  const n=Number(rawNum);
+  if(!Number.isInteger(n)||n<=0) return alert('Số thứ tự phải là số nguyên dương');
+  if(!txt) return alert('Nhập nội dung câu hỏi');
+  const key=String(n);
+  if(questionsMap[key]) return alert('Số thứ tự đã tồn tại');
+  set(ref(db,'questions/'+key), txt);
+  numEl.value=''; qEl.value='';
+}
+
+function deleteById(id){
+  if(!confirm('Bạn có chắc muốn xóa mục số '+id+' ?')) return;
+  set(ref(db,'questions/'+id), null);
+}
+
+function clearAll(){
+  if(!confirm('Xóa toàn bộ danh sách?')) return;
+  set(ref(db,'questions/'), {});
+  card.textContent='Danh sách trống.';
+  shownId=null;
+}
+
+toggleBtn.addEventListener('click',()=>{
+  const visible=listEl.style.display==='block';
+  listEl.style.display=visible?'none':'block';
+  toggleBtn.textContent=visible?'Hiện danh sách câu hỏi':'Ẩn danh sách câu hỏi';
+});
+
+document.getElementById('addQ').addEventListener('click',addQuestionAt);
+document.getElementById('clearQ').addEventListener('click',clearAll);
+document.getElementById('changeTitleBtn').addEventListener('click',()=>{
+  const newTitle = prompt('Nhập tiêu đề mới:', mainTitle.textContent);
+  if(newTitle!==null) mainTitle.textContent = newTitle || 'Random Question';
+});
+
+// Lắng nghe Firebase realtime
+const questionsRef = ref(db,'questions/');
+onValue(questionsRef, (snapshot)=>{
+  questionsMap = snapshot.val() || {};
+  renderButtons();
+  renderList();
+});
+
+</script>
+</body>
+</html>
